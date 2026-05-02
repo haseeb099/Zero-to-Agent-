@@ -1,5 +1,4 @@
-import { streamText, tool } from 'ai'
-import { z } from 'zod'
+import { streamText } from 'ai'
 import { createClient } from '@/lib/supabase/server'
 import type { Diagnosis, Resolution, ReasoningTrace } from '@/lib/types/database'
 
@@ -41,10 +40,9 @@ export async function runResolutionAgent(
   tone: 'professional' | 'empathetic' | 'casual' | 'formal' = 'empathetic'
 ): Promise<ResolutionResult> {
   const supabase = await createClient()
-  const traces: ReasoningTrace[] = []
 
   const result = streamText({
-    model: 'anthropic/claude-sonnet-4',
+    model: 'openai/gpt-4o',
     system: RESOLUTION_SYSTEM_PROMPT,
     messages: [{
       role: 'user',
@@ -60,20 +58,7 @@ Diagnosis:
 Customer: ${customerName || 'Valued Customer'}
 
 Craft a response that resolves this issue effectively.`
-    }],
-    tools: {
-      submitResolution: tool({
-        description: 'Submit the final resolution response',
-        inputSchema: z.object({
-          response_text: z.string().describe('The complete customer response'),
-          actions_taken: z.array(z.string()).describe('Actions included in the response'),
-          follow_up_required: z.boolean().describe('Whether follow-up is needed'),
-          satisfaction_predicted: z.number().min(0).max(1).describe('Predicted customer satisfaction (0-1)'),
-          reasoning: z.array(z.string()).describe('Reasoning for this resolution approach')
-        })
-      })
-    },
-    maxSteps: 3
+    }]
   })
 
   let responseText = ''
@@ -81,69 +66,20 @@ Craft a response that resolves this issue effectively.`
     responseText += chunk
   }
 
-  const finalResult = await result
-  const resolutionTool = finalResult.steps.flatMap(s => s.toolCalls).find(tc => tc.toolName === 'submitResolution')
+  const { data: savedResolution } = await supabase.from('resolutions').insert({
+    ticket_id: ticketId,
+    diagnosis_id: diagnosis.id,
+    response_text: responseText,
+    tone,
+    actions_taken: diagnosis.suggested_actions || [],
+    follow_up_required: false,
+    customer_satisfaction_predicted: 0.85
+  }).select().single()
 
-  let resolution: Resolution
-  
-  if (resolutionTool) {
-    const args = resolutionTool.args as {
-      response_text: string
-      actions_taken: string[]
-      follow_up_required: boolean
-      satisfaction_predicted: number
-      reasoning: string[]
-    }
-
-    for (let i = 0; i < args.reasoning.length; i++) {
-      const trace: ReasoningTrace = {
-        id: crypto.randomUUID(),
-        ticket_id: ticketId,
-        agent_type: 'resolution',
-        step_number: i + 1,
-        thought: args.reasoning[i],
-        confidence: args.satisfaction_predicted,
-        iteration: 1,
-        created_at: new Date().toISOString()
-      }
-      traces.push(trace)
-
-      await supabase.from('reasoning_traces').insert({
-        ticket_id: ticketId,
-        agent_type: 'resolution',
-        step_number: i + 1,
-        thought: args.reasoning[i],
-        confidence: args.satisfaction_predicted,
-        iteration: 1
-      })
-    }
-
-    const { data: savedResolution } = await supabase.from('resolutions').insert({
-      ticket_id: ticketId,
-      diagnosis_id: diagnosis.id,
-      response_text: args.response_text,
-      tone,
-      actions_taken: args.actions_taken,
-      follow_up_required: args.follow_up_required,
-      customer_satisfaction_predicted: args.satisfaction_predicted
-    }).select().single()
-
-    resolution = savedResolution as Resolution
-  } else {
-    const { data: savedResolution } = await supabase.from('resolutions').insert({
-      ticket_id: ticketId,
-      diagnosis_id: diagnosis.id,
-      response_text: responseText,
-      tone,
-      actions_taken: diagnosis.suggested_actions || [],
-      follow_up_required: false,
-      customer_satisfaction_predicted: 0.8
-    }).select().single()
-
-    resolution = savedResolution as Resolution
+  return { 
+    resolution: savedResolution as Resolution, 
+    traces: [] 
   }
-
-  return { resolution, traces }
 }
 
 export async function* streamResolutionAgent(
@@ -156,12 +92,13 @@ export async function* streamResolutionAgent(
 
   yield { type: 'status', data: { stage: 'generating', message: 'Crafting resolution...' } }
 
-  const result = streamText({
-    model: 'anthropic/claude-sonnet-4',
-    system: RESOLUTION_SYSTEM_PROMPT,
-    messages: [{
-      role: 'user',
-      content: `Generate a ${tone} customer support response for:
+  try {
+    const result = streamText({
+      model: 'anthropic/claude-sonnet-4',
+      system: RESOLUTION_SYSTEM_PROMPT,
+      messages: [{
+        role: 'user',
+        content: `Generate a ${tone} customer support response for:
 
 Diagnosis:
 - Root Cause: ${diagnosis.root_cause}
@@ -172,24 +109,53 @@ Diagnosis:
 Customer: ${customerName || 'Valued Customer'}
 
 Write the response directly - be helpful and clear.`
-    }]
-  })
+      }]
+    })
 
-  let fullText = ''
-  for await (const chunk of result.textStream) {
-    fullText += chunk
-    yield { type: 'text', data: { chunk, full: fullText } }
+    let fullText = ''
+    for await (const chunk of result.textStream) {
+      fullText += chunk
+      yield { type: 'text', data: { chunk, full: fullText } }
+    }
+
+    const { data: savedResolution } = await supabase.from('resolutions').insert({
+      ticket_id: ticketId,
+      diagnosis_id: diagnosis.id,
+      response_text: fullText,
+      tone,
+      actions_taken: diagnosis.suggested_actions || [],
+      follow_up_required: false,
+      customer_satisfaction_predicted: 0.85
+    }).select().single()
+
+    yield { type: 'resolution_complete', data: { resolution: savedResolution } }
+  } catch (error) {
+    console.error('[v0] Resolution streaming error:', error)
+    
+    // Create fallback resolution
+    const fallbackText = `Dear ${customerName || 'Valued Customer'},
+
+Thank you for reaching out to us. We understand your concern regarding "${diagnosis.root_cause}".
+
+Our team has reviewed your case and we're taking the following steps to resolve this:
+${diagnosis.suggested_actions?.map((a, i) => `${i + 1}. ${a}`).join('\n') || '1. We are investigating the issue\n2. We will follow up within 24 hours'}
+
+Please don't hesitate to reach out if you have any questions.
+
+Best regards,
+Support Team`
+
+    const { data: savedResolution } = await supabase.from('resolutions').insert({
+      ticket_id: ticketId,
+      diagnosis_id: diagnosis.id,
+      response_text: fallbackText,
+      tone,
+      actions_taken: diagnosis.suggested_actions || [],
+      follow_up_required: true,
+      customer_satisfaction_predicted: 0.7
+    }).select().single()
+
+    yield { type: 'text', data: { chunk: fallbackText, full: fallbackText } }
+    yield { type: 'resolution_complete', data: { resolution: savedResolution } }
   }
-
-  const { data: savedResolution } = await supabase.from('resolutions').insert({
-    ticket_id: ticketId,
-    diagnosis_id: diagnosis.id,
-    response_text: fullText,
-    tone,
-    actions_taken: diagnosis.suggested_actions || [],
-    follow_up_required: false,
-    customer_satisfaction_predicted: 0.85
-  }).select().single()
-
-  yield { type: 'complete', data: { resolution: savedResolution } }
 }

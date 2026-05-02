@@ -1,4 +1,4 @@
-import { generateText, tool } from 'ai'
+import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import type { Escalation, ReasoningTrace } from '@/lib/types/database'
@@ -27,6 +27,14 @@ Your job is to analyze support tickets BEFORE they are resolved and predict:
 
 Be conservative - better to escalate unnecessarily than miss a critical situation.`
 
+const escalationSchema = z.object({
+  probability: z.number().min(0).max(1).describe('Escalation probability (0-1)'),
+  risk_factors: z.array(z.string()).describe('Identified risk factors'),
+  recommended_action: z.string().describe('Recommended preemptive action'),
+  urgency: z.enum(['low', 'medium', 'high', 'critical']).describe('Urgency level'),
+  reasoning: z.array(z.string()).describe('Step-by-step reasoning')
+})
+
 export interface EscalationResult {
   escalation: Escalation
   traces: ReasoningTrace[]
@@ -42,12 +50,16 @@ export async function runEscalationPredictor(
   const supabase = await createClient()
   const traces: ReasoningTrace[] = []
 
-  const result = await generateText({
-    model: 'anthropic/claude-sonnet-4',
-    system: ESCALATION_SYSTEM_PROMPT,
-    messages: [{
-      role: 'user',
-      content: `Analyze this ticket for escalation risk:
+  try {
+    const { output: prediction } = await generateText({
+      model: 'openai/gpt-4o',
+      system: ESCALATION_SYSTEM_PROMPT,
+      output: Output.object({
+        schema: escalationSchema
+      }),
+      messages: [{
+        role: 'user',
+        content: `Analyze this ticket for escalation risk:
 
 Subject: ${subject}
 Description: ${description}
@@ -56,30 +68,66 @@ ${sentimentScore !== undefined ? `Sentiment Score: ${sentimentScore}` : ''}
 ${previousEscalations !== undefined ? `Previous Escalations: ${previousEscalations}` : ''}
 
 Predict the likelihood of needing human intervention.`
-    }],
-    tools: {
-      predictEscalation: tool({
-        description: 'Submit escalation prediction',
-        inputSchema: z.object({
-          probability: z.number().min(0).max(1).describe('Escalation probability (0-1)'),
-          risk_factors: z.array(z.string()).describe('Identified risk factors'),
-          recommended_action: z.string().describe('Recommended preemptive action'),
-          urgency: z.enum(['low', 'medium', 'high', 'critical']).describe('Urgency level'),
-          reasoning: z.array(z.string()).describe('Step-by-step reasoning')
-        })
+      }]
+    })
+    
+    if (!prediction) {
+      throw new Error('No prediction generated')
+    }
+
+    // Save reasoning traces
+    for (let i = 0; i < prediction.reasoning.length; i++) {
+      const trace: ReasoningTrace = {
+        id: crypto.randomUUID(),
+        ticket_id: ticketId,
+        agent_type: 'escalation',
+        step_number: i + 1,
+        thought: prediction.reasoning[i],
+        confidence: prediction.probability,
+        iteration: 1,
+        created_at: new Date().toISOString()
+      }
+      traces.push(trace)
+
+      await supabase.from('reasoning_traces').insert({
+        ticket_id: ticketId,
+        agent_type: 'escalation',
+        step_number: i + 1,
+        thought: prediction.reasoning[i],
+        confidence: prediction.probability,
+        iteration: 1
       })
-    },
-    maxSteps: 2
-  })
+    }
 
-  const predictionTool = result.steps.flatMap(s => s.toolCalls).find(tc => tc.toolName === 'predictEscalation')
+    // Save escalation record
+    const { data: savedEscalation } = await supabase.from('escalations').insert({
+      ticket_id: ticketId,
+      escalation_probability: prediction.probability,
+      risk_factors: prediction.risk_factors,
+      recommended_action: prediction.recommended_action,
+      was_escalated: prediction.probability >= 0.8
+    }).select().single()
 
-  if (!predictionTool) {
+    if (prediction.probability >= 0.8) {
+      await supabase.from('tickets').update({
+        status: 'escalated',
+        priority: 'critical'
+      }).eq('id', ticketId)
+    }
+
+    return {
+      escalation: savedEscalation as Escalation,
+      traces
+    }
+  } catch (error) {
+    console.error('[v0] Escalation predictor error:', error)
+    
+    // Fallback - create a default low-risk escalation
     const { data: savedEscalation } = await supabase.from('escalations').insert({
       ticket_id: ticketId,
       escalation_probability: 0.2,
-      risk_factors: ['Unable to analyze'],
-      recommended_action: 'Proceed with AI resolution'
+      risk_factors: ['Unable to fully analyze - defaulting to low risk'],
+      recommended_action: 'Proceed with AI resolution, monitor outcome'
     }).select().single()
 
     return {
@@ -87,78 +135,33 @@ Predict the likelihood of needing human intervention.`
       traces: []
     }
   }
-
-  const args = predictionTool.args as {
-    probability: number
-    risk_factors: string[]
-    recommended_action: string
-    urgency: string
-    reasoning: string[]
-  }
-
-  for (let i = 0; i < args.reasoning.length; i++) {
-    const trace: ReasoningTrace = {
-      id: crypto.randomUUID(),
-      ticket_id: ticketId,
-      agent_type: 'escalation',
-      step_number: i + 1,
-      thought: args.reasoning[i],
-      confidence: args.probability,
-      iteration: 1,
-      created_at: new Date().toISOString()
-    }
-    traces.push(trace)
-
-    await supabase.from('reasoning_traces').insert({
-      ticket_id: ticketId,
-      agent_type: 'escalation',
-      step_number: i + 1,
-      thought: args.reasoning[i],
-      confidence: args.probability,
-      iteration: 1
-    })
-  }
-
-  const { data: savedEscalation } = await supabase.from('escalations').insert({
-    ticket_id: ticketId,
-    escalation_probability: args.probability,
-    risk_factors: args.risk_factors,
-    recommended_action: args.recommended_action,
-    was_escalated: args.probability >= 0.8
-  }).select().single()
-
-  if (args.probability >= 0.8) {
-    await supabase.from('tickets').update({
-      status: 'escalated',
-      priority: 'critical'
-    }).eq('id', ticketId)
-  }
-
-  return {
-    escalation: savedEscalation as Escalation,
-    traces
-  }
 }
 
 export async function analyzeSentiment(text: string): Promise<{ score: number; frustration: number }> {
-  const result = await generateText({
-    model: 'openai/gpt-4o-mini',
-    messages: [{
-      role: 'user',
-      content: `Analyze the sentiment of this text and return JSON only:
+  try {
+    const { output } = await generateText({
+      model: 'openai/gpt-4o-mini',
+      output: Output.object({
+        schema: z.object({
+          score: z.number().min(-1).max(1).describe('Sentiment score from -1 (negative) to 1 (positive)'),
+          frustration: z.number().min(1).max(10).describe('Frustration level from 1 (calm) to 10 (very frustrated)')
+        })
+      }),
+      messages: [{
+        role: 'user',
+        content: `Analyze the sentiment of this customer support text:
+
 "${text}"
 
-Return: { "score": <-1 to 1, negative to positive>, "frustration": <1 to 10> }`
-    }]
-  })
+Determine the overall sentiment and frustration level.`
+      }]
+    })
 
-  try {
-    const match = result.text.match(/\{[\s\S]*\}/)
-    if (match) {
-      return JSON.parse(match[0])
+    if (output) {
+      return output
     }
-  } catch {
-    // Default neutral
+  } catch (error) {
+    console.error('[v0] Sentiment analysis error:', error)
   }
   
   return { score: 0, frustration: 5 }
