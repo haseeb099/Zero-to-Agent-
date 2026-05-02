@@ -3,29 +3,41 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import type { Escalation, ReasoningTrace } from '@/lib/types/database'
 
-const ESCALATION_SYSTEM_PROMPT = `You are an escalation prediction specialist.
+const ESCALATION_SYSTEM_PROMPT = `You are an escalation prediction specialist for an AI-powered support system.
 
-Your job is to analyze support tickets BEFORE they are resolved and predict:
-1. Will this ticket likely require human intervention?
-2. What factors indicate escalation risk?
-3. What preemptive actions can reduce escalation?
+Your job is to analyze support tickets and predict if they require human intervention.
 
-## Risk Factors to Consider:
-- Customer frustration level (language, caps, punctuation)
-- Issue complexity (multiple systems, unique edge cases)
-- Previous escalation history
-- Financial impact (large amounts, legal implications)
-- Time sensitivity (deadlines, urgent requests)
-- Emotional content (threats to leave, complaints about service)
-- VIP/enterprise indicators
+## When to ESCALATE (probability 0.8+):
+- Legal threats or mentions of lawyers/lawsuits
+- Data loss or security breach reports
+- Threats to public reputation (social media, reviews)
+- Physical safety concerns
+- VIP/enterprise customers with SLA requirements
+- Repeated failed resolution attempts (3+ contacts)
+- Explicit requests to speak with a human/manager
 
-## Escalation Probability Scale:
-- 0.0-0.3: Low risk - AI can handle
-- 0.3-0.6: Medium risk - Monitor closely
-- 0.6-0.8: High risk - Consider early escalation
-- 0.8-1.0: Critical - Immediate human review recommended
+## When AI CAN HANDLE (probability 0.0-0.5):
+- Password resets, login issues
+- How-to questions and feature explanations
+- Simple billing inquiries
+- Standard refund requests (within policy)
+- Bug reports with clear steps
+- Feature requests
+- Account settings changes
+- Basic troubleshooting
 
-Be conservative - better to escalate unnecessarily than miss a critical situation.`
+## Medium Risk (probability 0.5-0.8):
+- Frustrated but reasonable customers
+- Complex multi-system issues
+- Large refunds (> $500)
+- Account access disputes
+- Urgent deadlines mentioned
+
+## Important Guidelines:
+- Most routine support tickets (70%+) can be handled by AI
+- Frustration alone does NOT require escalation unless extreme
+- Focus on issue COMPLEXITY, not just customer emotion
+- Default to AI resolution unless clear escalation triggers exist`
 
 const escalationSchema = z.object({
   probability: z.number().min(0).max(1).describe('Escalation probability (0-1)'),
@@ -120,7 +132,6 @@ Predict the likelihood of needing human intervention.`
       traces
     }
   } catch (error) {
-    console.error('[v0] Escalation predictor error:', error)
     
     // Fallback - create a default low-risk escalation
     const { data: savedEscalation } = await supabase.from('escalations').insert({
@@ -160,8 +171,8 @@ Determine the overall sentiment and frustration level.`
     if (output) {
       return output
     }
-  } catch (error) {
-    console.error('[v0] Sentiment analysis error:', error)
+  } catch {
+    // Fallback to neutral sentiment
   }
   
   return { score: 0, frustration: 5 }

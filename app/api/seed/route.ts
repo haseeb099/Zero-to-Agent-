@@ -1,14 +1,49 @@
 import { createClient } from '@/lib/supabase/server'
 
 const DEMO_TICKETS = [
+  // Easy - AI Resolved
+  {
+    subject: 'How to export data to CSV?',
+    description: 'I need to export my project data to a CSV file for a presentation tomorrow. I looked through the settings but cannot find the export option. Where is it located?',
+    status: 'resolved',
+    priority: 'low',
+    category: 'product',
+    sentiment_score: 0.2,
+    frustration_level: 2,
+    customer_name: 'Lisa Thompson',
+    customer_email: 'lisa.t@example.com'
+  },
+  {
+    subject: 'Question about Pro plan features',
+    description: 'Hi! I am considering upgrading to Pro. Can you tell me what additional features I would get compared to the Basic plan? Specifically interested in team collaboration.',
+    status: 'resolved',
+    priority: 'low',
+    category: 'product',
+    sentiment_score: 0.5,
+    frustration_level: 1,
+    customer_name: 'Alex Rivera',
+    customer_email: 'alex.r@example.com'
+  },
+  {
+    subject: 'Request for refund - unused subscription',
+    description: 'I signed up for the annual plan but realized I do not need all the features. I have not used the service at all since signing up last week. Please process a full refund.',
+    status: 'resolved',
+    priority: 'medium',
+    category: 'billing',
+    sentiment_score: 0.1,
+    frustration_level: 3,
+    customer_name: 'James Wilson',
+    customer_email: 'jwilson@example.com'
+  },
+  // Medium - AI Resolved with More Analysis
   {
     subject: 'Cannot login after password reset',
-    description: 'I reset my password yesterday but now I cannot login at all. I tried the new password multiple times and also tried resetting again but nothing works. This is really frustrating as I need to access my account urgently!',
+    description: 'I reset my password yesterday but now I cannot login at all. I tried the new password multiple times and also tried resetting again but nothing works. This is really frustrating!',
     status: 'resolved',
     priority: 'high',
     category: 'account',
-    sentiment_score: -0.6,
-    frustration_level: 8,
+    sentiment_score: -0.5,
+    frustration_level: 7,
     customer_name: 'Sarah Johnson',
     customer_email: 'sarah.j@example.com'
   },
@@ -34,28 +69,7 @@ const DEMO_TICKETS = [
     customer_name: 'Emily Davis',
     customer_email: 'emily.d@example.com'
   },
-  {
-    subject: 'Request for refund - unused subscription',
-    description: 'I signed up for the annual plan but realized I do not need all the features. I have not used the service at all since signing up last week. Please process a full refund.',
-    status: 'resolved',
-    priority: 'medium',
-    category: 'billing',
-    sentiment_score: 0.1,
-    frustration_level: 3,
-    customer_name: 'James Wilson',
-    customer_email: 'jwilson@example.com'
-  },
-  {
-    subject: 'How to export data to CSV?',
-    description: 'I need to export my project data to a CSV file for a presentation tomorrow. I looked through the settings but cannot find the export option. Where is it located?',
-    status: 'resolved',
-    priority: 'low',
-    category: 'product',
-    sentiment_score: 0.2,
-    frustration_level: 2,
-    customer_name: 'Lisa Thompson',
-    customer_email: 'lisa.t@example.com'
-  },
+  // Escalated - Required Human Intervention
   {
     subject: 'URGENT: Data missing after update!!!',
     description: 'After the latest update ALL my data is gone!!! I had months of work stored there. This is unacceptable! I demand immediate assistance or I will be forced to take legal action!',
@@ -66,6 +80,17 @@ const DEMO_TICKETS = [
     frustration_level: 10,
     customer_name: 'Robert Anderson',
     customer_email: 'r.anderson@example.com'
+  },
+  {
+    subject: 'Security breach - unauthorized access',
+    description: 'Someone accessed my account from an unknown location. I see logins from Russia and China. My business data may be compromised. I need immediate investigation.',
+    status: 'escalated',
+    priority: 'critical',
+    category: 'security',
+    sentiment_score: -0.8,
+    frustration_level: 9,
+    customer_name: 'David Park',
+    customer_email: 'd.park@enterprise.com'
   }
 ]
 

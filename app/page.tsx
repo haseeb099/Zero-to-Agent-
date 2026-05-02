@@ -66,17 +66,44 @@ interface Pattern {
 }
 
 const SAMPLE_TICKETS = [
+  // Easy - AI can handle (low escalation)
+  {
+    subject: "How do I export my data to CSV?",
+    description: "Hi, I need to download my project data as a CSV file for a report. I looked in settings but could not find the export option. Where can I find this feature? Thanks!",
+    difficulty: "easy",
+    expectedOutcome: "AI Resolution"
+  },
+  {
+    subject: "Question about subscription plans",
+    description: "Hello, I am currently on the Basic plan and wondering what features I would get if I upgrade to Pro. Also, is there a monthly option or only annual? Thanks for your help.",
+    difficulty: "easy",
+    expectedOutcome: "AI Resolution"
+  },
+  // Medium - AI handles with detailed diagnosis
   {
     subject: "Cannot access my account after password reset",
-    description: "I reset my password yesterday using the forgot password link, but now when I try to log in with the new password it says 'Invalid credentials'. I have tried multiple times and even cleared my browser cache. This is urgent as I need to access my files for a presentation tomorrow!"
+    description: "I reset my password yesterday using the forgot password link, but now when I try to log in with the new password it says Invalid credentials. I have tried multiple times and even cleared my browser cache. This is frustrating!",
+    difficulty: "medium",
+    expectedOutcome: "AI Resolution"
   },
   {
     subject: "Payment declined but card works elsewhere",
-    description: "I am trying to upgrade to the Pro plan but my credit card keeps getting declined. I just used the same card at Amazon with no issues. The error message just says 'Payment failed' with no details. Can you help?"
+    description: "I am trying to upgrade to the Pro plan but my credit card keeps getting declined. I just used the same card at Amazon with no issues. The error message just says Payment failed with no details. Can you help?",
+    difficulty: "medium",
+    expectedOutcome: "AI Resolution"
   },
+  // Hard - Should be escalated
   {
     subject: "URGENT: All my data is gone after the update!!!",
-    description: "I updated the app this morning and now ALL my projects are missing! I had 6 months of work in there! This is completely unacceptable. I need my data restored IMMEDIATELY or I will be contacting my lawyer. How could you let this happen?!?!"
+    description: "I updated the app this morning and now ALL my projects are missing! I had 6 months of work in there! This is completely unacceptable. I need my data restored IMMEDIATELY or I will be contacting my lawyer. How could you let this happen?!?!",
+    difficulty: "escalation",
+    expectedOutcome: "Human Escalation"
+  },
+  {
+    subject: "Security breach - unauthorized access to my account",
+    description: "Someone has accessed my account without permission. I can see login history from locations I have never been to. They may have accessed sensitive business data. I need this investigated immediately and want to know what data was compromised.",
+    difficulty: "escalation",
+    expectedOutcome: "Human Escalation"
   }
 ]
 
@@ -375,8 +402,8 @@ export default function NexusDashboard() {
                   </form>
 
                   <div className="mt-6 pt-4 border-t border-border/50">
-                    <p className="text-xs text-muted-foreground mb-3">Try a sample ticket:</p>
-                    <div className="flex flex-wrap gap-2">
+                    <p className="text-xs text-muted-foreground mb-3">Try sample tickets (varying difficulty):</p>
+                    <div className="grid grid-cols-2 gap-2">
                       {SAMPLE_TICKETS.map((ticket, i) => (
                         <Button
                           key={i}
@@ -384,9 +411,22 @@ export default function NexusDashboard() {
                           size="sm"
                           onClick={() => loadSampleTicket(i)}
                           disabled={isProcessing}
-                          className="text-xs"
+                          className={`text-xs justify-start h-auto py-2 px-3 ${
+                            ticket.difficulty === 'easy' ? 'border-green-500/30 hover:border-green-500/50' :
+                            ticket.difficulty === 'medium' ? 'border-yellow-500/30 hover:border-yellow-500/50' :
+                            'border-red-500/30 hover:border-red-500/50'
+                          }`}
                         >
-                          {ticket.subject.slice(0, 25)}...
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="truncate max-w-full">{ticket.subject.slice(0, 30)}...</span>
+                            <Badge variant="outline" className={`text-[10px] ${
+                              ticket.difficulty === 'easy' ? 'text-green-400 border-green-500/50' :
+                              ticket.difficulty === 'medium' ? 'text-yellow-400 border-yellow-500/50' :
+                              'text-red-400 border-red-500/50'
+                            }`}>
+                              {ticket.expectedOutcome}
+                            </Badge>
+                          </div>
                         </Button>
                       ))}
                     </div>
